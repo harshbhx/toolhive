@@ -14,8 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	thvregistry "github.com/stacklok/toolhive-core/registry/types"
-	"github.com/stacklok/toolhive/pkg/registry/auth"
 	"github.com/stacklok/toolhive/pkg/registry/api"
+	"github.com/stacklok/toolhive/pkg/registry/auth"
 )
 
 // newPluginsStatusServer returns an httptest.Server whose plugins list endpoint

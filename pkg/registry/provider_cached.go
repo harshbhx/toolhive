@@ -512,6 +512,8 @@ func (p *CachedAPIRegistryProvider) ListAvailableSkills() ([]types.Skill, error)
 //     unwraps to api.ErrRegistryUnauthorized) are always propagated — stale
 //     cache must never mask a changed authentication state, or a revoked token
 //     would silently serve stale data and hide the need to re-auth;
+//   - token acquisition failures (auth.ErrRegistryAuthRequired) propagate the
+//     same way;
 //   - other failures (network blip, 5xx) degrade gracefully to stale cache
 //     when one is present;
 //   - with no stale cache, the error is returned (never nil,nil), so the v0.1
@@ -548,6 +550,13 @@ func (p *CachedAPIRegistryProvider) ListAvailablePlugins() ([]types.Plugin, erro
 		// Auth failures must propagate — never mask with stale cache.
 		var httpErr *api.RegistryHTTPError
 		if errors.As(err, &httpErr) && (httpErr.StatusCode == http.StatusUnauthorized || httpErr.StatusCode == http.StatusForbidden) {
+			return nil, err
+		}
+		// Token acquisition failures carry auth.ErrRegistryAuthRequired rather
+		// than a registry HTTP status; they are auth failures too and must
+		// propagate like a 401/403, exactly as ListAvailableSkills and
+		// refreshCache() treat them.
+		if errors.Is(err, auth.ErrRegistryAuthRequired) {
 			return nil, err
 		}
 		// Transient failures: degrade to stale cache if available.
