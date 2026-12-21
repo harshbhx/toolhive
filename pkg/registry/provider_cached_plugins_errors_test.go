@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	thvregistry "github.com/stacklok/toolhive-core/registry/types"
+	"github.com/stacklok/toolhive/pkg/registry/auth"
 	"github.com/stacklok/toolhive/pkg/registry/api"
 )
 
@@ -167,4 +168,41 @@ func TestCachedProvider_ForceRefreshInvalidatesPluginsCache(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got3, 1)
 	require.Greater(t, callCount.Load(), afterFirst, "ForceRefresh should cause the next ListAvailablePlugins to refetch")
+}
+
+// TestCachedProvider_PluginsTokenFailurePropagates verifies that a token
+// acquisition failure (wrapped with auth.ErrRegistryAuthRequired) propagates
+// like a 401/403, even with a warm cache: a revoked or missing token must not
+// silently serve stale plugins.
+func TestCachedProvider_PluginsTokenFailurePropagates(t *testing.T) {
+	t.Parallel()
+
+	plugins := []*thvregistry.Plugin{
+		{Namespace: "io.github.stacklok", Name: "code-reviewer", Version: "1.0.0"},
+	}
+	var status atomic.Int32 // 0 = healthy
+	srv, _ := newPluginsStatusServer(t, plugins, &status)
+
+	provider, err := NewCachedAPIRegistryProvider(srv.URL, true, false, nil)
+	require.NoError(t, err)
+
+	// Warm the cache.
+	got, err := provider.ListAvailablePlugins()
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+
+	// Swap in a failing token source and expire the cache.
+	var failing failingTokenSource
+	failing.fail.Store(true)
+	provider.tokenSource = &failing
+	provider.pluginsMu.Lock()
+	provider.pluginsTime = provider.pluginsTime.Add(-defaultCacheTTL - 1)
+	provider.pluginsMu.Unlock()
+
+	got2, err := provider.ListAvailablePlugins()
+	require.Error(t, err, "token acquisition failure must propagate, not be masked by stale cache")
+	require.Nil(t, got2)
+	require.True(t,
+		errors.Is(err, auth.ErrRegistryAuthRequired),
+		"expected errors.Is(err, ErrRegistryAuthRequired); got: %v", err)
 }
